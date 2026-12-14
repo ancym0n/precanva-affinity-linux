@@ -161,7 +161,8 @@ setup_wine_and_vkd3d() {
     cp -f "$dxvk_x64/d3d11.dll" "$dxvk_x64/dxgi.dll" "$dxvk_x64/d3d10core.dll" "$prefix/dxvk_dlls/"
     rm -f "$prefix/dxvk_dlls/d3d9.dll"
 
-    rm -rf "$cache/vkd3d-extract" "$cache/dxvk-extract" "$cache/$wine_file" "$cache/$vkd3d_file" "$cache/$dxvk_file"
+    rm -rf "$cache/vkd3d-extract" "$cache/dxvk-extract"
+    rm -f "$cache/${wine_file:?}" "$cache/${vkd3d_file:?}" "$cache/${dxvk_file:?}"
 }
 
 export_prefix_env() {
