@@ -20,11 +20,17 @@ Run the installer script and point it at your downloaded `.exe`:
 ./apps/affinity-photo-2/2.6.5/install.sh ~/Downloads/affinity-photo-msi-2.6.5.exe
 ```
 
-This sets up a dedicated Wine prefix at `~/.AffinityPhoto2`, installs the tested ElementalWarrior Wine `11.22-r2` build and `vkd3d-proton 3.1` from GitHub Releases, configures `.NET 4.8` and WinRT metadata, extracts and installs the embedded MSI silently, seeds default performance preferences on fresh installs, and registers the launcher and `.afphoto` file association.
+This sets up a dedicated Wine prefix at `~/.AffinityPhoto2`, installs the tested ElementalWarrior Wine `11.22-r2`, `vkd3d-proton 3.1`, and selective DXVK `3.1.1` (Direct3D 11 and DXGI only, keeping Wine builtin `d3d9`) from GitHub Releases, configures `.NET 4.8`, WinRT metadata, and NGEN native image precompilation, extracts and installs the embedded MSI silently, seeds default performance preferences on fresh installs, and registers the launcher and `.afphoto` file association.
+
+To update only the launcher and desktop files on an existing install without touching your prefix or login session:
+
+```bash
+./apps/affinity-photo-2/2.6.5/install.sh --update-launcher
+```
 
 Optional environment variables:
 
-- `USE_LATEST_RELEASES=1`: Pulls the newest Wine and `vkd3d-proton` tags from GitHub Releases instead of the pinned ones in `shared/runtime.env`.
+- `USE_LATEST_RELEASES=1`: Pulls the newest Wine, `vkd3d-proton`, and DXVK tags from GitHub Releases instead of the pinned ones in `shared/runtime.env`.
 - `AFFINITY_PHOTO2_PREFIX`: Overrides the Wine prefix path (defaults to `~/.AffinityPhoto2`).
 
 ```bash
@@ -35,8 +41,10 @@ USE_LATEST_RELEASES=1 ./apps/affinity-photo-2/2.6.5/install.sh ~/Downloads/affin
 
 1. Open **Affinity Photo 2** from your app menu or run `affinity-photo-2`.
 2. Sign in with your Affinity ID email and password to activate your lifetime license.
-3. GPU canvas rendering runs through Direct3D 11 and Vulkan, while Wine OpenCL is disabled by default to avoid live-preview stalls in tools like Mesh Warp. To test OpenCL on heavy exports, launch with:
+3. Direct3D 11 canvas rendering uses selective DXVK (`d3d11`, `dxgi`, `d3d10core`) with Wine builtin `d3d9` for menus, while Wine OpenCL is disabled by default to avoid live-preview stalls in tools like Mesh Warp. Useful flags and overrides:
    ```bash
-   AFFINITY_OPENCL=1 affinity-photo-2
+   affinity-photo-2 --doctor          # print runtime diagnostics
+   AFFINITY_DXVK=0 affinity-photo-2   # fall back to wined3d Vulkan
+   AFFINITY_OPENCL=1 affinity-photo-2 # test OpenCL compute
    ```
 4. On Hyprland, the launcher keeps `Photo.exe` opaque across config reloads and theme switches, centers GTK file chooser dialogs, and syncs the XWayland keyboard layout with your active Hyprland layout.

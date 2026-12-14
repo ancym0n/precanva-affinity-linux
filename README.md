@@ -25,15 +25,20 @@ Version `2.6.5` (Windows build `2.6.5.3782`) is the final Windows build of the s
 
 - **Affinity ID login**: Keeps Wine's builtin `crypt32` for valid HTTPS certificates, installs `.NET 4.8` WinRT facades into the GAC, deploys `Windows.winmd`, and moves conflicting Wine metadata files aside.
 - **Readable dropdown menus**: Uses ElementalWarrior Wine `11.22-r2` with patched builtin `d3d9` instead of DXVK `d3d9`, avoiding solid black popup menus in WPF.
-- **GPU rendering and responsiveness**: Runs Direct3D 11 and Direct2D canvas rendering on the GPU through Wine's patched Vulkan pipeline, deploys `vkd3d-proton`, configures GPU VRAM and persistent NVIDIA shader caches, and disables Wine OpenCL by default so tools like Mesh Warp update smoothly in real time.
-- **Hyprland and Btrfs tweaks**: Applies opaque window rules without blur or animations for accurate colors and stable menus, re-applies them automatically after Hyprland reloads or theme switches, centers XDG file chooser portals, syncs the XWayland keyboard layout for dead keys and AltGr characters, cleans up leftover background `Photo.exe` processes, sizes `Window.xml` to your monitor before launch to prevent clipped canvases and PDFs, and sets `NOCOW` on temporary backstore and cache folders on Btrfs.
+- **GPU rendering and responsiveness**: Deploys selective DXVK `3.1.1` for Direct3D 11 and DXGI canvas swapchains only (keeping Wine builtin `d3d9` for menus) with low-latency tear-free presentation, deploys `vkd3d-proton`, configures persistent per-GPU shader caches for NVIDIA, AMD, and Intel, precompiles `.NET 4.8` native images (NGEN), disables idle Wine cold-boot services, and keeps Wine OpenCL disabled by default so tools like Mesh Warp and Liquify run smoothly in real time.
+- **Hyprland and Btrfs tweaks**: Applies opaque window rules without blur or animations for accurate colors and stable menus, re-applies them automatically after Hyprland reloads or theme switches, centers XDG file chooser portals, syncs the XWayland keyboard layout for dead keys and AltGr characters, cleans up leftover background `Photo.exe` processes, sizes `Window.xml` to your monitor before launch to prevent clipped canvases and PDFs, and sets `NOCOW` on all temporary backstore, backup, autosave, and shader cache folders on Btrfs.
 - **Desktop integration**: Installs the launcher, app menu entry, icon, `.afphoto` MIME type, and `affinity-photo2-auth://` handler wired straight to the dedicated prefix.
 
 ## Installation
 
 ### Prebuilt releases (recommended)
 
-Grab the latest archive from the [Releases](https://github.com/ancym0n/precanva-affinity-linux/releases) page (for Photo 2, `affinity-photo-2-2.6.5.tar.gz`) and extract it.
+Grab the latest archive from the [Releases](https://github.com/ancym0n/precanva-affinity-linux/releases) page (for Photo 2, `affinity-photo-2-2.6.5.tar.gz`) and extract it:
+
+```bash
+tar -xzf affinity-photo-2-2.6.5.tar.gz
+cd affinity-photo-2-2.6.5
+```
 
 1. Download your Windows x64 MSI installer from your Affinity account (`affinity-photo-msi-2.6.5.exe`, not MSIX and not ARM64).
 2. Install the required host packages (example for Arch Linux and Omarchy):
@@ -45,7 +50,7 @@ Grab the latest archive from the [Releases](https://github.com/ancym0n/precanva-
    ./apps/affinity-photo-2/2.6.5/install.sh ~/Downloads/affinity-photo-msi-2.6.5.exe
    ```
 
-By default, the script fetches the tested ElementalWarrior Wine and `vkd3d-proton` builds pinned in `shared/runtime.env` from GitHub Releases and checks SHA-256 hashes. To pull the newest upstream GitHub Releases instead, pass `USE_LATEST_RELEASES=1`:
+By default, the script fetches the tested ElementalWarrior Wine, `vkd3d-proton`, and selective DXVK builds pinned in `shared/runtime.env` from GitHub Releases and checks SHA-256 hashes. To pull the newest upstream GitHub Releases instead, pass `USE_LATEST_RELEASES=1`:
 
 ```bash
 USE_LATEST_RELEASES=1 ./apps/affinity-photo-2/2.6.5/install.sh ~/Downloads/affinity-photo-msi-2.6.5.exe
@@ -63,7 +68,8 @@ cd precanva-affinity-linux
 
 1. Launch **Affinity Photo 2** from your app menu or run `affinity-photo-2` in a terminal.
 2. Sign in with your Affinity ID email and password to activate your existing lifetime license.
-3. OpenCL compute is disabled by default for smooth real-time previews while keeping GPU Direct3D 11 and Vulkan canvas rendering active. If you want to test OpenCL for heavy exports, run `AFFINITY_OPENCL=1 affinity-photo-2`.
+3. Run `affinity-photo-2 --doctor` to inspect Wine, GPU, shader cache, DXVK, and registry state.
+4. Direct3D 11 canvas rendering uses selective DXVK by default while keeping Wine builtin `d3d9` for menus. Set `AFFINITY_DXVK=0` to fall back to `wined3d` Vulkan, or `AFFINITY_OPENCL=1` to test OpenCL compute.
 
 ## Project layout
 
@@ -82,6 +88,7 @@ cd precanva-affinity-linux
 │   └── setup-prefix.sh
 ├── .github/
 │   └── workflows/
+│       ├── ci.yml
 │       └── release.yml
 ├── LICENSE
 └── README.md

@@ -39,14 +39,71 @@ jobs:
           tar -C "$STAGE_ALL" -czf "dist/precanva-affinity-linux-${TAG}.tar.gz" "precanva-affinity-linux-${TAG}"
 
           rm -rf "$STAGE_PHOTO" "$STAGE_ALL"
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+          (cd dist && sha256sum ./*.tar.gz | sed 's|^\([0-9a-f]*\)  \./|\1  |' > SHA256SUMS.txt)
           ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Verify release archives
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-dev}"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+          TMP_VERIFY="$(mktemp -d)"
+          trap 'rm -rf "$TMP_VERIFY"' EXIT
+
+          for archive in "dist/affinity-photo-2-2.6.5.tar.gz" "dist/precanva-affinity-linux-${TAG}.tar.gz"; do
+            LISTING="$(tar -tzf "$archive")"
+            if printf '%s\n' "$LISTING" | grep -E '(^|/)(AGENTS\.md|\.gitignore|installer-rs)(/|$)|\.(exe|msi|msix)$' >/dev/null; then
+              echo "Forbidden file leaked into $archive" >&2
+              exit 1
+            fi
+          done
+
+          tar -xzf "dist/affinity-photo-2-2.6.5.tar.gz" -C "$TMP_VERIFY"
+          PHOTO_ROOT="$TMP_VERIFY/affinity-photo-2-2.6.5"
+          for req in \
+            apps/affinity-photo-2/2.6.5/install.sh \
+            apps/affinity-photo-2/2.6.5/launcher.sh \
+            apps/affinity-photo-2/2.6.5/AffinityPhoto2.desktop.in \
+            apps/affinity-photo-2/2.6.5/affinity-photo2.xml \
+            apps/affinity-photo-2/2.6.5/README.md \
+            shared/runtime.env \
+            shared/setup-prefix.sh \
+            LICENSE \
+            README.md; do
+            test -f "$PHOTO_ROOT/$req"
+          done
+          test -x "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/install.sh"
+          test -x "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
+          test -x "$PHOTO_ROOT/shared/setup-prefix.sh"
+
+          bash -n \
+            "$PHOTO_ROOT/shared/runtime.env" \
+            "$PHOTO_ROOT/shared/setup-prefix.sh" \
+            "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/install.sh" \
+            "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
+          (cd "$PHOTO_ROOT" && ./apps/affinity-photo-2/2.6.5/install.sh --help >/dev/null)
+
+          tar -xzf "dist/precanva-affinity-linux-${TAG}.tar.gz" -C "$TMP_VERIFY"
+          ALL_ROOT="$TMP_VERIFY/precanva-affinity-linux-${TAG}"
+          test -x "$ALL_ROOT/apps/affinity-photo-2/2.6.5/install.sh"
+          test -x "$ALL_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
+          test -x "$ALL_ROOT/shared/setup-prefix.sh"
+
+      - name: Upload workflow artifact on manual dispatch
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-archives
+          path: dist/
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          make_latest: true
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS.txt

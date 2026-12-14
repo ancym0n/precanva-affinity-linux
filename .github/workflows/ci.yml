@@ -1,0 +1,162 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check bash syntax and permissions
+        run: |
+          set -euo pipefail
+          bash -n shared/runtime.env
+          bash -n shared/setup-prefix.sh
+          test -x shared/setup-prefix.sh
+          while IFS= read -r script; do
+            bash -n "$script"
+            test -x "$script"
+          done < <(find apps -type f -name '*.sh' | sort)
+
+      - name: Run ShellCheck
+        run: |
+          set -euo pipefail
+          mapfile -t scripts < <(find apps -type f -name '*.sh' | sort)
+          shellcheck -x -S warning shared/runtime.env shared/setup-prefix.sh "${scripts[@]}"
+
+      - name: Validate embedded Python, YAML, and repository hygiene
+        run: |
+          python3 - <<'PYEOF'
+          import ast
+          import re
+          import subprocess
+          from pathlib import Path
+          import yaml
+
+          for path in [Path("shared/setup-prefix.sh"), *sorted(Path("apps").rglob("*.sh"))]:
+              text = path.read_text(encoding="utf-8")
+              blocks = re.findall(r"<<'PYEOF'[^\n]*\n(.*?)\nPYEOF", text, flags=re.S)
+              for idx, block in enumerate(blocks, 1):
+                  ast.parse(block)
+                  print(f"OK ast.parse: {path} block #{idx}")
+
+          for wf in sorted(Path(".github/workflows").glob("*.yml")):
+              yaml.safe_load(wf.read_text(encoding="utf-8"))
+              print(f"OK yaml.safe_load: {wf}")
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          forbidden_re = re.compile(r"(^|/)(AGENTS\.md|\.gitignore|installer-rs)(/|$)|\.(exe|msi|msix)$", re.I)
+          for f in tracked:
+              if forbidden_re.search(f):
+                  raise SystemExit(f"Forbidden tracked file: {f}")
+              p = Path(f)
+              if p.is_file():
+                  txt = p.read_text(encoding="utf-8", errors="ignore")
+                  if "/home/ancymon" in txt:
+                      raise SystemExit(f"Hardcoded /home/ancymon found in {f}")
+
+          bad_words = ["seamless", "comprehensive", "robust", "empower", "cutting-edge", "battle-tested"]
+          for doc in [Path("README.md"), *sorted(Path("apps").rglob("README.md"))]:
+              txt = doc.read_text(encoding="utf-8")
+              if "\u2014" in txt or "\u2013" in txt:
+                  raise SystemExit(f"Em-dash or en-dash found in {doc}")
+              for w in bad_words:
+                  if re.search(rf"\b{w}\b", txt, re.I):
+                      raise SystemExit(f"Buzzword '{w}' found in {doc}")
+          print("Repository hygiene OK")
+          PYEOF
+
+      - name: Smoke test launcher, installer, and release archives
+        run: |
+          set -euo pipefail
+          TMP_TEST="$(mktemp -d)"
+          trap 'rm -rf "$TMP_TEST"' EXIT
+
+          LAUNCHER="$PWD/apps/affinity-photo-2/2.6.5/launcher.sh"
+          APP_INSTALLER="$PWD/apps/affinity-photo-2/2.6.5/install.sh"
+          PREFIX="$TMP_TEST/prefix"
+          APP_DIR="$PREFIX/drive_c/Program Files/Affinity/Photo 2"
+          mkdir -p "$PREFIX/ElementalWarriorWine/bin" "$APP_DIR"
+          touch "$APP_DIR/Photo.exe" "$APP_DIR/d3d12.dll" "$APP_DIR/d3d12core.dll" "$APP_DIR/d3d11.dll" "$APP_DIR/dxgi.dll" "$APP_DIR/d3d10core.dll"
+
+          cat > "$PREFIX/ElementalWarriorWine/bin/wine" <<'EOF'
+          #!/usr/bin/env bash
+          if [ "${1:-}" = "--version" ]; then
+              echo "wine-11.22 (mock)"
+              exit 0
+          fi
+          printf 'ENV:GLX=%s|PRIME=%s|VKD3D_CFG=%s|OVERRIDES=%s|WINEDEBUG=%s\n' \
+              "${__GLX_VENDOR_LIBRARY_NAME:-}" \
+              "${__NV_PRIME_RENDER_OFFLOAD:-}" \
+              "${VKD3D_CONFIG:-}" \
+              "${WINEDLLOVERRIDES:-}" \
+              "${WINEDEBUG:-}"
+          EOF
+          cat > "$PREFIX/ElementalWarriorWine/bin/wineserver" <<'EOF'
+          #!/usr/bin/env bash
+          exit 0
+          EOF
+          chmod +x "$PREFIX/ElementalWarriorWine/bin/"*
+
+          # Non-Hyprland session: hyprctl must not be invoked
+          BIN_GNOME="$TMP_TEST/bin_gnome"
+          mkdir -p "$BIN_GNOME"
+          cat > "$BIN_GNOME/hyprctl" <<'EOF'
+          #!/usr/bin/env bash
+          echo "FAIL: hyprctl invoked outside Hyprland" >&2
+          exit 99
+          EOF
+          chmod +x "$BIN_GNOME/hyprctl"
+
+          DRM_AMD="$TMP_TEST/drm_amd"
+          mkdir -p "$DRM_AMD/card0/device"
+          echo "0x1002" > "$DRM_AMD/card0/device/vendor"
+
+          OUT_AMD="$(env -u HYPRLAND_INSTANCE_SIGNATURE PATH="$BIN_GNOME:$PATH" \
+            AFFINITY_PHOTO2_PREFIX="$PREFIX" \
+            AFFINITY_DRM_SYSFS="$DRM_AMD" \
+            AFFINITY_NVIDIA_DEV="$TMP_TEST/no_nvidia" \
+            XDG_CACHE_HOME="$TMP_TEST/cache" \
+            "$LAUNCHER")"
+          printf '%s\n' "$OUT_AMD" | grep -q 'OVERRIDES=d3d12=n,b;d3d12core=n,b;d3d11=n,b;dxgi=n,b;d3d10core=n,b;d3d9=b;crypt32=b;opencl=d;winemenubuilder.exe=d'
+
+          OUT_FALLBACK="$(env -u HYPRLAND_INSTANCE_SIGNATURE PATH="$BIN_GNOME:$PATH" \
+            AFFINITY_PHOTO2_PREFIX="$PREFIX" \
+            AFFINITY_DRM_SYSFS="$DRM_AMD" \
+            AFFINITY_NVIDIA_DEV="$TMP_TEST/no_nvidia" \
+            AFFINITY_DXVK=0 \
+            XDG_CACHE_HOME="$TMP_TEST/cache" \
+            "$LAUNCHER")"
+          printf '%s\n' "$OUT_FALLBACK" | grep -q 'OVERRIDES=d3d12=n,b;d3d12core=n,b;d3d11=b;dxgi=b;d3d10core=b;d3d9=b;crypt32=b;opencl=d;winemenubuilder.exe=d'
+
+          env -u HYPRLAND_INSTANCE_SIGNATURE \
+            AFFINITY_PHOTO2_PREFIX="$PREFIX" \
+            AFFINITY_DRM_SYSFS="$DRM_AMD" \
+            AFFINITY_NVIDIA_DEV="$TMP_TEST/no_nvidia" \
+            XDG_CACHE_HOME="$TMP_TEST/cache" \
+            "$LAUNCHER" --doctor >/dev/null
+
+          HOME="$TMP_TEST/home" AFFINITY_PHOTO2_PREFIX="$PREFIX" "$APP_INSTALLER" --help >/dev/null
+          HOME="$TMP_TEST/home" AFFINITY_PHOTO2_PREFIX="$PREFIX" "$APP_INSTALLER" --update-launcher >/dev/null
+          test -x "$TMP_TEST/home/.local/bin/affinity-photo-2"
+          grep -qE '^Exec=".+/\.local/bin/affinity-photo-2" %U$' "$TMP_TEST/home/.local/share/applications/AffinityPhoto2.desktop"
+
+          # Reproduce release archive packaging and test extracted archive
+          STAGE="$TMP_TEST/stage"
+          DIST="$TMP_TEST/dist"
+          mkdir -p "$STAGE/affinity-photo-2-2.6.5/apps/affinity-photo-2" "$DIST"
+          cp -a apps/affinity-photo-2/2.6.5 "$STAGE/affinity-photo-2-2.6.5/apps/affinity-photo-2/"
+          cp -a shared LICENSE README.md "$STAGE/affinity-photo-2-2.6.5/"
+          tar -C "$STAGE" -czf "$DIST/affinity-photo-2-2.6.5.tar.gz" affinity-photo-2-2.6.5
+          (cd "$DIST" && sha256sum affinity-photo-2-2.6.5.tar.gz > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          mkdir -p "$TMP_TEST/extracted"
+          tar -xzf "$DIST/affinity-photo-2-2.6.5.tar.gz" -C "$TMP_TEST/extracted"
+          (cd "$TMP_TEST/extracted/affinity-photo-2-2.6.5" && ./apps/affinity-photo-2/2.6.5/install.sh --help >/dev/null)
+          echo "All smoke tests passed"

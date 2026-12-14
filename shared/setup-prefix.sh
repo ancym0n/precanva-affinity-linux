@@ -3,10 +3,18 @@ set -euo pipefail
 
 # Shared Wine prefix setup for pre-Canva Affinity V2 apps.
 # Sourced by per-app install.sh scripts.
+# Runtime URLs and checksums are loaded from shared/runtime.env by callers.
+# shellcheck disable=SC2154
 
 log_step() { printf '\n==> %s\n' "$1"; }
 log_info() { printf '  %s\n' "$1"; }
 log_err()  { printf 'Error: %s\n' "$1" >&2; }
+
+try_nocow() {
+    if command -v chattr >/dev/null 2>&1; then
+        chattr +C "$@" 2>/dev/null || true
+    fi
+}
 
 check_dependencies() {
     local missing=()
@@ -19,8 +27,11 @@ check_dependencies() {
 
     if [ "${#missing[@]}" -gt 0 ]; then
         log_err "Missing required tools: ${missing[*]}"
-        log_info "On Arch Linux or Omarchy, install them with:"
-        log_info "  sudo pacman -S --needed wine winetricks curl tar xz zstd 7zip cabextract python jq"
+        log_info "Install them with your distro package manager:"
+        log_info "  Arch Linux or Omarchy: sudo pacman -S --needed wine winetricks curl tar xz zstd 7zip cabextract python jq"
+        log_info "  Debian or Ubuntu:      sudo apt install wine winetricks curl tar xz-utils zstd p7zip-full cabextract python3 jq"
+        log_info "  Fedora:                sudo dnf install wine winetricks curl tar xz zstd p7zip p7zip-plugins cabextract python3 jq"
+        log_info "  openSUSE:              sudo zypper install wine winetricks curl tar xz zstd 7zip cabextract python3 jq"
         exit 1
     fi
 }
@@ -28,9 +39,15 @@ check_dependencies() {
 resolve_latest_github_asset() {
     local repo="$1"
     local pattern="$2"
-    curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" \
-        | jq -r --arg pat "$pattern" '.assets[] | select(.name | test($pat)) | .browser_download_url' \
-        | head -n 1
+    local include_prereleases="${3:-0}"
+    if [ "$include_prereleases" = "1" ]; then
+        curl -fsSL "https://api.github.com/repos/${repo}/releases?per_page=20" \
+            | jq -r --arg pat "$pattern" '[.[] | select(.draft == false) | .assets[] | select(.name | test($pat)) | .browser_download_url][0] // empty'
+    else
+        curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" \
+            | jq -r --arg pat "$pattern" '.assets[] | select(.name | test($pat)) | .browser_download_url' \
+            | head -n 1
+    fi
 }
 
 download_checked() {
@@ -69,10 +86,14 @@ setup_wine_and_vkd3d() {
     local vkd3d_sha="$VKD3D_SHA256"
     local vkd3d_file="$VKD3D_ASSET"
 
+    local dxvk_url="$DXVK_URL"
+    local dxvk_sha="$DXVK_SHA256"
+    local dxvk_file="$DXVK_ASSET"
+
     if [ "${USE_LATEST_RELEASES:-0}" = "1" ]; then
-        log_step "Checking latest GitHub releases for Wine and vkd3d-proton"
+        log_step "Checking latest GitHub releases for Wine, vkd3d-proton, and DXVK"
         local latest_wine
-        latest_wine="$(resolve_latest_github_asset "$WINE_REPO" '^ElementalWarrior-wine-.*\.tar\.xz$' || true)"
+        latest_wine="$(resolve_latest_github_asset "$WINE_REPO" '^ElementalWarrior-wine-[0-9]+\.[0-9]+\.tar\.xz$' 1 || true)"
         if [ -n "$latest_wine" ]; then
             wine_url="$latest_wine"
             wine_file="$(basename "$latest_wine")"
@@ -86,13 +107,22 @@ setup_wine_and_vkd3d() {
             vkd3d_file="$(basename "$latest_vkd3d")"
             vkd3d_sha=""
         fi
+
+        local latest_dxvk
+        latest_dxvk="$(resolve_latest_github_asset "$DXVK_REPO" '^dxvk-[0-9].*\.tar\.gz$' || true)"
+        if [ -n "$latest_dxvk" ]; then
+            dxvk_url="$latest_dxvk"
+            dxvk_file="$(basename "$latest_dxvk")"
+            dxvk_sha=""
+        fi
     fi
 
-    log_step "Fetching ElementalWarrior Wine and vkd3d-proton"
+    log_step "Fetching ElementalWarrior Wine, vkd3d-proton, and selective DXVK"
     download_checked "$wine_url" "$cache/$wine_file" "$wine_sha"
     download_checked "$vkd3d_url" "$cache/$vkd3d_file" "$vkd3d_sha"
-    download_checked "$WINMETADATA_URL" "$cache/WinMetadata.tar.xz" ""
-    download_checked "$WINE_DARK_THEME_URL" "$cache/wine-dark-theme.reg" ""
+    download_checked "$dxvk_url" "$cache/$dxvk_file" "$dxvk_sha"
+    download_checked "$WINMETADATA_URL" "$cache/WinMetadata.tar.xz" "$WINMETADATA_SHA256"
+    download_checked "$WINE_DARK_THEME_URL" "$cache/wine-dark-theme.reg" "$WINE_DARK_THEME_SHA256"
 
     log_step "Extracting Wine runtime"
     rm -rf "$prefix"/ElementalWarrior-wine-* "$prefix/ElementalWarriorWine"
@@ -106,7 +136,7 @@ setup_wine_and_vkd3d() {
     ln -sfn "$wine_dir" "$prefix/ElementalWarriorWine"
     log_info "Wine version: $("$prefix/ElementalWarriorWine/bin/wine" --version)"
 
-    log_step "Extracting vkd3d-proton"
+    log_step "Extracting vkd3d-proton and selective DXVK (D3D11 and DXGI only)"
     rm -rf "$cache/vkd3d-extract" "$prefix/vkd3d_dlls"
     mkdir -p "$cache/vkd3d-extract" "$prefix/vkd3d_dlls"
     tar --use-compress-program=unzstd -xf "$cache/$vkd3d_file" -C "$cache/vkd3d-extract"
@@ -116,7 +146,22 @@ setup_wine_and_vkd3d() {
     mkdir -p "$prefix/ElementalWarriorWine/lib/wine/vkd3d-proton/x86_64-windows"
     cp -f "$prefix/vkd3d_dlls/d3d12.dll" "$prefix/vkd3d_dlls/d3d12core.dll" \
         "$prefix/ElementalWarriorWine/lib/wine/vkd3d-proton/x86_64-windows/"
-    rm -rf "$cache/vkd3d-extract" "$cache/$wine_file" "$cache/$vkd3d_file"
+
+    # Extract ONLY d3d11.dll, dxgi.dll, and d3d10core.dll from DXVK.
+    # Never extract d3d9.dll: WPF popup menus require ElementalWarrior builtin d3d9 (patch 0054).
+    rm -rf "$cache/dxvk-extract" "$prefix/dxvk_dlls"
+    mkdir -p "$cache/dxvk-extract" "$prefix/dxvk_dlls"
+    tar -xzf "$cache/$dxvk_file" -C "$cache/dxvk-extract"
+    local dxvk_x64
+    dxvk_x64="$(find "$cache/dxvk-extract" -type d -name x64 | head -n 1)"
+    if [ -z "$dxvk_x64" ] || [ ! -f "$dxvk_x64/d3d11.dll" ] || [ ! -f "$dxvk_x64/dxgi.dll" ]; then
+        log_err "Could not locate x64 DXVK Direct3D 11 DLLs in $dxvk_file"
+        exit 1
+    fi
+    cp -f "$dxvk_x64/d3d11.dll" "$dxvk_x64/dxgi.dll" "$dxvk_x64/d3d10core.dll" "$prefix/dxvk_dlls/"
+    rm -f "$prefix/dxvk_dlls/d3d9.dll"
+
+    rm -rf "$cache/vkd3d-extract" "$cache/dxvk-extract" "$cache/$wine_file" "$cache/$vkd3d_file" "$cache/$dxvk_file"
 }
 
 export_prefix_env() {
@@ -133,12 +178,14 @@ export_prefix_env() {
     export WINEBOOT_HIDE_DIALOG="1"
     export DISPLAY="${DISPLAY:-:0}"
 
-    if [ -f /usr/share/vulkan/icd.d/nvidia_icd.json ]; then
-        export VK_DRIVER_FILES="/usr/share/vulkan/icd.d/nvidia_icd.json"
-        export VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/nvidia_icd.json"
-    fi
-    if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
-        export __EGL_VENDOR_LIBRARY_FILENAMES="/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
+    if [ -e /dev/nvidia0 ]; then
+        if [ -f /usr/share/vulkan/icd.d/nvidia_icd.json ]; then
+            export VK_DRIVER_FILES="/usr/share/vulkan/icd.d/nvidia_icd.json"
+            export VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/nvidia_icd.json"
+        fi
+        if [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ]; then
+            export __EGL_VENDOR_LIBRARY_FILENAMES="/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
+        fi
     fi
 }
 
@@ -207,9 +254,14 @@ init_prefix_and_runtimes() {
     "$wine_bin/regedit" /S "$prefix/.cache/wine-dark-theme.reg"
     "$WINESERVER" -w
 
-    # Disable Btrfs Copy-on-Write on shader caches and Affinity temp folders if supported
-    mkdir -p "$prefix/.cache/nv-shaders" "$prefix/.cache/nv-compute"
-    chattr +C "$prefix/.cache/nv-shaders" "$prefix/.cache/nv-compute" 2>/dev/null || true
+    # Disable Btrfs Copy-on-Write on shader caches if supported (no-op on ext4, xfs, or zfs)
+    local xdg_cache="${XDG_CACHE_HOME:-$HOME/.cache}/affinity-photo-2"
+    mkdir -p "$prefix/.cache/nv-shaders" "$prefix/.cache/nv-compute" \
+             "$xdg_cache/nv-shaders" "$xdg_cache/nv-compute" \
+             "$xdg_cache/mesa-shaders" "$xdg_cache/vkd3d" "$xdg_cache/dxvk"
+    try_nocow "$prefix/.cache/nv-shaders" "$prefix/.cache/nv-compute" \
+              "$xdg_cache/nv-shaders" "$xdg_cache/nv-compute" \
+              "$xdg_cache/mesa-shaders" "$xdg_cache/vkd3d" "$xdg_cache/dxvk"
 }
 
 install_winrt_and_fix_fonts() {
@@ -453,6 +505,25 @@ clear_shadowing_winmds() {
     done
 }
 
+precompile_dotnet_ngen() {
+    local prefix="$1"
+    local win_app_exe="$2"
+    export_prefix_env "$prefix"
+
+    local ngen64="$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319/ngen.exe"
+    if [ -f "$ngen64" ]; then
+        log_step "Precompiling .NET 4.8 native images (NGEN) for faster startup"
+        WINEDEBUG=-all "$WINE" 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\ngen.exe' install "$win_app_exe" /nologo >/dev/null 2>&1 || true
+        "$WINESERVER" -w
+    fi
+
+    # Switch .NET 4.8 NGEN background optimization services from Automatic (2) to Manual (3)
+    # after precompilation so Wine cold boots do not spawn idle mscorsvw.exe daemons.
+    WINEDEBUG=-all "$WINE" reg add 'HKLM\System\CurrentControlSet\Services\clr_optimization_v4.0.30319_32' /v Start /t REG_DWORD /d 3 /f >/dev/null 2>&1 || true
+    WINEDEBUG=-all "$WINE" reg add 'HKLM\System\CurrentControlSet\Services\clr_optimization_v4.0.30319_64' /v Start /t REG_DWORD /d 3 /f >/dev/null 2>&1 || true
+    "$WINESERVER" -w
+}
+
 seed_affinity_performance_prefs() {
     local prefix="$1"
     local app_subdir="$2"
@@ -461,15 +532,20 @@ seed_affinity_performance_prefs() {
     local settings_dir="$app_root/Settings"
     local prefs_file="$settings_dir/PerformancePreferences.xml"
 
-    # Pre-create hot write folders and apply Btrfs NOCOW where supported
+    # Pre-create all Affinity hot write folders and apply Btrfs NOCOW where supported
     mkdir -p "$settings_dir" \
              "$app_root/temp" \
+             "$app_root/temp-critical" \
              "$app_root/autosave" \
+             "$app_root/backup" \
+             "$app_root/shunt" \
              "$prefix/drive_c/users/${wine_user}/AppData/Roaming/Affinity/Common/2.0/clipboard"
-    chattr +C "$app_root/temp" \
+    try_nocow "$app_root/temp" \
+              "$app_root/temp-critical" \
               "$app_root/autosave" \
-              "$prefix/drive_c/users/${wine_user}/AppData/Roaming/Affinity/Common/2.0/clipboard" \
-              2>/dev/null || true
+              "$app_root/backup" \
+              "$app_root/shunt" \
+              "$prefix/drive_c/users/${wine_user}/AppData/Roaming/Affinity/Common/2.0/clipboard"
 
     # Never overwrite an existing user configuration
     if [ -f "$prefs_file" ]; then
@@ -480,7 +556,13 @@ seed_affinity_performance_prefs() {
     local ram_limit_mb="8192"
     if [ -r /proc/meminfo ]; then
         local calc_mb
-        calc_mb="$(awk '/^MemTotal:/ { printf "%d\n", int(($2 / 1024) * 0.75) }' /proc/meminfo 2>/dev/null || true)"
+        calc_mb="$(awk '/^MemTotal:/ {
+            tot = $2 / 1024;
+            if (tot <= 8192) pct = 0.60;
+            else if (tot <= 16384) pct = 0.70;
+            else pct = 0.75;
+            printf "%d\n", int(tot * pct);
+        }' /proc/meminfo 2>/dev/null || true)"
         if [ -n "$calc_mb" ] && [ "$calc_mb" -ge 2048 ] 2>/dev/null; then
             ram_limit_mb="$calc_mb"
         fi

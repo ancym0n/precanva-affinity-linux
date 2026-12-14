@@ -14,10 +14,14 @@ ICON_URL="https://upload.wikimedia.org/wikipedia/commons/f/f5/Affinity_Photo_V2_
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [PATH_TO_INSTALLER]
+Usage: $(basename "$0") [--update-launcher] [PATH_TO_INSTALLER]
 
 Installs Affinity Photo 2 (2.6.5, Windows x64 MSI installer) into a dedicated
 Wine prefix at $PREFIX.
+
+Options:
+  --update-launcher   Update ~/.local/bin/affinity-photo-2 and desktop files only
+                      without modifying the Wine prefix or login session.
 
 Arguments:
   PATH_TO_INSTALLER   Path to affinity-photo-msi-2.6.5.exe downloaded from your
@@ -26,13 +30,30 @@ Arguments:
 
 Environment variables:
   AFFINITY_PHOTO2_PREFIX   Override target Wine prefix (default: ~/.AffinityPhoto2)
-  USE_LATEST_RELEASES=1    Fetch the newest Wine and vkd3d-proton tags from GitHub
-                           instead of the pinned versions in shared/runtime.env
+  USE_LATEST_RELEASES=1    Fetch the newest Wine, vkd3d-proton, and DXVK tags from
+                           GitHub instead of the pinned versions in shared/runtime.env
 EOF
 }
 
 if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     usage
+    exit 0
+fi
+
+if [ "${1:-}" = "--update-launcher" ]; then
+    log_step "Updating launcher and desktop integration (preserving existing prefix)"
+    mkdir -p "$HOME/.local/bin" \
+             "$HOME/.local/share/applications" \
+             "$HOME/.local/share/mime/packages"
+    install -m 755 "$SCRIPT_DIR/launcher.sh" "$HOME/.local/bin/affinity-photo-2"
+    DESKTOP_DEST="$HOME/.local/share/applications/AffinityPhoto2.desktop"
+    sed -e "s|@HOME@|$HOME|g" -e "s|@PREFIX@|$PREFIX|g" \
+        "$SCRIPT_DIR/AffinityPhoto2.desktop.in" > "$DESKTOP_DEST"
+    chmod 755 "$DESKTOP_DEST"
+    cp -f "$SCRIPT_DIR/affinity-photo2.xml" "$HOME/.local/share/mime/packages/affinity-photo2.xml"
+    update-mime-database "$HOME/.local/share/mime" 2>/dev/null || true
+    update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+    log_info "Updated $HOME/.local/bin/affinity-photo-2"
     exit 0
 fi
 
@@ -100,10 +121,20 @@ if [ ! -f "$APP_DIR/Photo.exe" ]; then
     exit 1
 fi
 
-log_step "Configuring vkd3d-proton, performance defaults, and cleaning WinMetadata"
+log_step "Configuring vkd3d-proton, selective DXVK, NGEN, performance defaults, and WinMetadata"
 cp -f "$PREFIX/vkd3d_dlls/d3d12.dll" "$APP_DIR/d3d12.dll"
 cp -f "$PREFIX/vkd3d_dlls/d3d12core.dll" "$APP_DIR/d3d12core.dll"
+if [ -f "$PREFIX/dxvk_dlls/d3d11.dll" ] && [ -f "$PREFIX/dxvk_dlls/dxgi.dll" ]; then
+    cp -f "$PREFIX/dxvk_dlls/d3d11.dll" "$APP_DIR/d3d11.dll"
+    cp -f "$PREFIX/dxvk_dlls/dxgi.dll" "$APP_DIR/dxgi.dll"
+    if [ -f "$PREFIX/dxvk_dlls/d3d10core.dll" ]; then
+        cp -f "$PREFIX/dxvk_dlls/d3d10core.dll" "$APP_DIR/d3d10core.dll"
+    fi
+fi
+# Never allow DXVK d3d9.dll into the app directory (breaks WPF dropdown menus).
+rm -f "$APP_DIR/d3d9.dll"
 clear_shadowing_winmds "$PREFIX"
+precompile_dotnet_ngen "$PREFIX" 'C:\Program Files\Affinity\Photo 2\Photo.exe'
 seed_affinity_performance_prefs "$PREFIX" "Photo/2.0"
 rm -rf "$WORK_DIR"
 

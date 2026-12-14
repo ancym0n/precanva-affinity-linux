@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Affinity Photo 2
 Comment=Affinity Photo 2 (pre-Canva lifetime license)
-Exec=@HOME@/.local/bin/affinity-photo-2 %F
+Exec="@HOME@/.local/bin/affinity-photo-2" %U
 Path=@PREFIX@
 Icon=@HOME@/.local/share/icons/AffinityPhoto.svg
 Terminal=false
