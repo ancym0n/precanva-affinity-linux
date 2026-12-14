@@ -61,35 +61,34 @@ jobs:
           done
 
           tar -xzf "dist/affinity-photo-2-2.6.5.tar.gz" -C "$TMP_VERIFY"
-          PHOTO_ROOT="$TMP_VERIFY/affinity-photo-2-2.6.5"
-          for req in \
-            apps/affinity-photo-2/2.6.5/install.sh \
-            apps/affinity-photo-2/2.6.5/launcher.sh \
-            apps/affinity-photo-2/2.6.5/AffinityPhoto2.desktop.in \
-            apps/affinity-photo-2/2.6.5/affinity-photo2.xml \
-            apps/affinity-photo-2/2.6.5/README.md \
-            shared/runtime.env \
-            shared/setup-prefix.sh \
-            LICENSE \
-            README.md; do
-            test -f "$PHOTO_ROOT/$req"
-          done
-          test -x "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/install.sh"
-          test -x "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
-          test -x "$PHOTO_ROOT/shared/setup-prefix.sh"
-
-          bash -n \
-            "$PHOTO_ROOT/shared/runtime.env" \
-            "$PHOTO_ROOT/shared/setup-prefix.sh" \
-            "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/install.sh" \
-            "$PHOTO_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
-          (cd "$PHOTO_ROOT" && ./apps/affinity-photo-2/2.6.5/install.sh --help >/dev/null)
-
           tar -xzf "dist/precanva-affinity-linux-${TAG}.tar.gz" -C "$TMP_VERIFY"
-          ALL_ROOT="$TMP_VERIFY/precanva-affinity-linux-${TAG}"
-          test -x "$ALL_ROOT/apps/affinity-photo-2/2.6.5/install.sh"
-          test -x "$ALL_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
-          test -x "$ALL_ROOT/shared/setup-prefix.sh"
+
+          for ARCHIVE_ROOT in \
+            "$TMP_VERIFY/affinity-photo-2-2.6.5" \
+            "$TMP_VERIFY/precanva-affinity-linux-${TAG}"; do
+            for req in \
+              apps/affinity-photo-2/2.6.5/install.sh \
+              apps/affinity-photo-2/2.6.5/launcher.sh \
+              apps/affinity-photo-2/2.6.5/AffinityPhoto2.desktop.in \
+              apps/affinity-photo-2/2.6.5/affinity-photo2.xml \
+              apps/affinity-photo-2/2.6.5/README.md \
+              shared/runtime.env \
+              shared/setup-prefix.sh \
+              LICENSE \
+              README.md; do
+              test -f "$ARCHIVE_ROOT/$req"
+            done
+            test -x "$ARCHIVE_ROOT/apps/affinity-photo-2/2.6.5/install.sh"
+            test -x "$ARCHIVE_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
+            test -x "$ARCHIVE_ROOT/shared/setup-prefix.sh"
+
+            bash -n \
+              "$ARCHIVE_ROOT/shared/runtime.env" \
+              "$ARCHIVE_ROOT/shared/setup-prefix.sh" \
+              "$ARCHIVE_ROOT/apps/affinity-photo-2/2.6.5/install.sh" \
+              "$ARCHIVE_ROOT/apps/affinity-photo-2/2.6.5/launcher.sh"
+            (cd "$ARCHIVE_ROOT" && ./apps/affinity-photo-2/2.6.5/install.sh --help >/dev/null)
+          done
 
       - name: Upload workflow artifact on manual dispatch
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
