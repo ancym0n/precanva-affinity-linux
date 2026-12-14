@@ -53,14 +53,15 @@ jobs:
 
           tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
           forbidden_re = re.compile(r"(^|/)(AGENTS\.md|\.gitignore|installer-rs)(/|$)|\.(exe|msi|msix)$", re.I)
+          bad_home = "/" + "home/" + "ancymon"
           for f in tracked:
               if forbidden_re.search(f):
                   raise SystemExit(f"Forbidden tracked file: {f}")
               p = Path(f)
               if p.is_file():
                   txt = p.read_text(encoding="utf-8", errors="ignore")
-                  if "/home/ancymon" in txt:
-                      raise SystemExit(f"Hardcoded /home/ancymon found in {f}")
+                  if bad_home in txt:
+                      raise SystemExit(f"Hardcoded path {bad_home} found in {f}")
 
           bad_words = ["seamless", "comprehensive", "robust", "empower", "cutting-edge", "battle-tested"]
           for doc in [Path("README.md"), *sorted(Path("apps").rglob("README.md"))]:
